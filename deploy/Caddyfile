@@ -1,0 +1,17 @@
+# TLS terminator for the production site.
+# Caddy obtains and renews the Let's Encrypt certificate (HTTP-01) by itself,
+# then proxies requests to the app container over the compose network.
+{
+	email {$ACME_EMAIL}
+}
+
+ezqik.work {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=15552000"
+		-Server
+	}
+
+	reverse_proxy budget-app:5173
+}
