@@ -77,6 +77,9 @@ const CONTACT_EMAIL = process.env.APP_CONTACT_EMAIL || "";
 const SSL_CERT_PATH = process.env.SSL_CERT_PATH || "";
 const SSL_KEY_PATH = process.env.SSL_KEY_PATH || "";
 const REDIRECT_HTTP_TO_HTTPS = process.env.REDIRECT_HTTP_TO_HTTPS === "true";
+// Only enable when a reverse proxy is the sole way to reach the app; otherwise
+// clients could spoof X-Forwarded-For and dodge login rate limiting.
+const TRUST_PROXY = process.env.TRUST_PROXY === "true";
 const SECURE_SESSION_COOKIE =
   process.env.SECURE_SESSION_COOKIE === "true" || REDIRECT_HTTP_TO_HTTPS || !!(SSL_CERT_PATH && SSL_KEY_PATH);
 const SESSION_TTL_SECONDS = Number(process.env.SESSION_TTL_SECONDS || 60 * 60 * 24 * 14);
@@ -1112,6 +1115,11 @@ function e2eResetAuthorized(req) {
 }
 
 function loginRateLimitKey(req) {
+  if (TRUST_PROXY) {
+    // Caddy appends the real client as the first entry.
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    if (forwarded) return forwarded;
+  }
   return req.socket.remoteAddress || "unknown";
 }
 

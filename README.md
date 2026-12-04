@@ -181,10 +181,21 @@ deploy/docker-compose.prod.yml
 This compose file:
 
 - pulls `docker.io/henryhhl18/family-budget-app:${APP_IMAGE_TAG:-latest}`
-- exposes `80:5173` and `443:5443`
-- redirects HTTP to HTTPS
-- mounts runtime certs from `./certs`
+- runs `caddy:2-alpine` as the public TLS entry point on `80` and `443`
+- obtains and renews the Let's Encrypt certificate for `ezqik.work` automatically (HTTP-01) and redirects HTTP to HTTPS
+- proxies to the app over the compose network; the app no longer publishes host ports or mounts certificates
+- keeps certificate state in `./caddy-data` and `./caddy-config`
 - mounts all workspace data from `./workspace-stores`
+
+The app runs HTTP-only behind Caddy. `TRUST_PROXY=true` makes it read the client address from `X-Forwarded-For` for login rate limiting, and `SECURE_SESSION_COOKIE=true` keeps the session cookie `Secure`. Only enable `TRUST_PROXY` when the app is unreachable except through the proxy.
+
+Certificate renewal needs no manual action: Caddy renews before expiry and reloads without restarting the app. To inspect it on the VM:
+
+```bash
+cd /home/ubuntu
+sudo docker logs family-budget-caddy | tail -50
+openssl s_client -connect ezqik.work:443 -servername ezqik.work </dev/null 2>/dev/null | openssl x509 -noout -issuer -dates
+```
 
 ### `deploy-vm.yml`
 
@@ -195,9 +206,10 @@ This workflow runs:
 
 The workflow:
 
-- writes `APP_SSL_CERT` and `APP_SSL_KEY` secrets into temporary files
-- copies the cert files to `${VM_APP_PATH}/certs`
 - copies `deploy/docker-compose.prod.yml` to `${VM_APP_PATH}/docker-compose.yml`
+- copies `deploy/Caddyfile` to `${VM_APP_PATH}/Caddyfile`
+- creates `${VM_APP_PATH}/caddy-data` and `${VM_APP_PATH}/caddy-config` for certificate state
+- validates the Caddyfile before stopping the running containers
 - writes `.env` values on the VM for:
   - `APP_IMAGE_TAG`
   - `APP_PASSWORD`
@@ -290,8 +302,6 @@ APP_PASSWORD
 SESSION_SECRET
 DEFAULT_ACCOUNT_PASSWORD_HASH
 GOOGLE_OAUTH_CLIENT_SECRET
-APP_SSL_CERT
-APP_SSL_KEY
 ```
 
 `SESSION_SECRET` is a secret, not a variable. It is used to HMAC session tokens before they are written to the durable session registry. If it is not set, the app falls back to plain SHA-256 token hashing so existing development deployments keep working, but production should set it.
@@ -310,6 +320,7 @@ VM_SSH_HOST
 VM_SSH_USER
 VM_APP_PATH
 VM_DOMAIN
+ACME_EMAIL
 GOOGLE_OAUTH_ENABLED
 GOOGLE_OAUTH_CLIENT_ID
 GOOGLE_OAUTH_APP_BASE_URL
@@ -319,6 +330,7 @@ GOOGLE_OAUTH_ALLOWED_DOMAIN
 
 Google OAuth supports open trial signup. When enabled, a visitor can use a verified Google account to create or reopen a trial account and a clean account-owned workspace. Password login remains available for existing password accounts.
 
+- `ACME_EMAIL`: contact address Caddy registers with Let's Encrypt for expiry notices. Optional; the compose default is `acme@ezqik.work`.
 - `GOOGLE_OAUTH_CLIENT_ID`: Google OAuth web client ID.
 - `GOOGLE_OAUTH_APP_BASE_URL`: public app origin, for example `https://money.example.com`.
 - `GOOGLE_OAUTH_REDIRECT_PATH`: callback path, default `/auth/google/callback`.
