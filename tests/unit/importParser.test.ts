@@ -203,3 +203,105 @@ describe("statement balance block", () => {
     expect(rows.some((row) => row.reason === "invalid date" || row.reason === "unsupported row format")).toBe(false);
   });
 });
+
+// The bank now spells the sign out ("Negative 70.78 Australian dollars-$70.78")
+// instead of prefixing the number ("-90.81 dollars-$90.81"). With the old amount
+// regex the paste fell through to the loose parser, which only closes a row on
+// the next day heading, so ten transactions collapsed into six rows.
+describe("copyable statement view with spelled-out negatives", () => {
+  const decemberCtx: ParseContext = {
+    range: { start: "2026-12-01", end: "2026-12-31" },
+    userRules: [],
+    monthExistsForImportDate: () => true,
+  };
+
+  const paste = [
+    "Available",
+    "$10,521.68",
+    "",
+    "Thu 10 Dec 2026\tDebit\tCredit",
+    "",
+    "PENDING: BP AA (Doncaster)",
+    "Negative 70.78 Australian dollars-$70.78\t",
+    "PENDING: E Orthodontics",
+    "Negative 60.00 Australian dollars-$60.00\t",
+    "",
+    "PENDING: 1st Energy",
+    "Negative 122.76 Australian dollars-$122.76\t",
+    "Wed 09 Dec 2026\tDebit\tCredit",
+    "",
+    "PENDING: Public Transport Victoria",
+    "Negative 1.00 Australian dollars-$1.00\t",
+    "Tue 08 Dec 2026\tDebit\tCredit",
+    "",
+    "PENDING: KFC (Doncaster)",
+    "Negative 17.40 Australian dollars-$17.40\t",
+    "",
+    "PENDING: Public Transport Victoria",
+    "Negative 1.00 Australian dollars-$1.00\t",
+    "Mon 07 Dec 2026\tDebit\tCredit",
+    "",
+    "Public Transport Victoria",
+    "Negative 2.85 Australian dollars-$2.85\t",
+    "Sat 05 Dec 2026\tDebit\tCredit",
+    "",
+    "McDonald's (Doncaster East)",
+    "Negative 2.50 Australian dollars-$2.50\t",
+    "",
+    "Bupa",
+    "Negative 511.44 Australian dollars-$511.44\t",
+    "Fri 04 Dec 2026\tDebit\tCredit",
+    "",
+    "Lilydale Books",
+    "Negative 484.08 Australian dollars-$484.08",
+  ].join("\n");
+
+  it("keeps every transaction separate within a day", () => {
+    const rows = buildImportRows(paste, decemberCtx);
+
+    expect(rows).toHaveLength(10);
+    expect(rows.map((row) => row.description)).toEqual([
+      "BP AA (Doncaster)",
+      "E Orthodontics",
+      "1st Energy",
+      "Public Transport Victoria",
+      "KFC (Doncaster)",
+      "Public Transport Victoria",
+      "Public Transport Victoria",
+      "McDonald's (Doncaster East)",
+      "Bupa",
+      "Lilydale Books",
+    ]);
+    expect(rows.map((row) => row.amount)).toEqual([
+      -70.78, -60, -122.76, -1, -17.4, -1, -2.85, -2.5, -511.44, -484.08,
+    ]);
+  });
+
+  it("assigns each transaction to its day heading", () => {
+    const rows = buildImportRows(paste, decemberCtx);
+
+    expect(rows.map((row) => row.dateIso)).toEqual([
+      "2026-12-10",
+      "2026-12-10",
+      "2026-12-10",
+      "2026-12-09",
+      "2026-12-08",
+      "2026-12-08",
+      "2026-12-07",
+      "2026-12-05",
+      "2026-12-05",
+      "2026-12-04",
+    ]);
+  });
+
+  it("strips the PENDING marker and excludes nothing", () => {
+    const rows = buildImportRows(paste, decemberCtx);
+
+    expect(rows.some((row) => /pending/i.test(row.description))).toBe(false);
+    expect(rows.filter((row) => row.status === "excluded")).toEqual([]);
+  });
+
+  it("still reads the available balance above the statement", () => {
+    expect(parseBalanceHints(paste)).toEqual({ available: 10521.68, unpaid: null });
+  });
+});

@@ -249,7 +249,14 @@ function parseLooseTransactionText(source: string): ParsedRow[] {
 //   -90.81 dollars-$90.81
 // A day heading opens a group and a "dollars" line closes one transaction, so
 // several transactions under the same day stay separate.
-const WEB_AMOUNT_LINE = /^[+-]?\$?\d[\d,]*(?:\.\d{2})?\s*dollars?\b/i;
+//
+// The page now spells the sign out and names the currency before "dollars":
+//   PENDING: E Orthodontics
+//   Negative 60.00 Australian dollars-$60.00
+// Both shapes must close a transaction, otherwise every amount line is read as
+// description text and the whole day collapses into a single row.
+const WEB_AMOUNT_LINE =
+  /^(?:[+-]?\$?\d[\d,]*(?:\.\d{2})?|(?:negative|positive)\s+\$?\d[\d,]*(?:\.\d{2})?)\s*(?:australian\s+)?dollars?\b/i;
 
 function parseWebStatementText(lines: string[]): ParsedRow[] | null {
   if (!lines.some((line) => WEB_AMOUNT_LINE.test(line.trim()))) return null;
@@ -299,7 +306,14 @@ function webDayDate(line: string): string {
 }
 
 function parseWebAmount(line: string): number {
-  const match = String(line).match(/^[+-]?\$?[\d,]+(?:\.\d{2})?/);
+  const text = String(line);
+  // The line repeats the amount with its sign ("... dollars-$70.78"); that copy
+  // keeps the sign even when the leading text spells it out, so prefer it.
+  const trailing = text.match(/([+-])\$?(\d[\d,]*(?:\.\d{2})?)\s*$/);
+  if (trailing) return parseImportAmount(`${trailing[1]}${trailing[2]}`);
+  const spelled = text.match(/^(negative|positive)\s+\$?(\d[\d,]*(?:\.\d{2})?)/i);
+  if (spelled) return parseImportAmount(`${/^neg/i.test(spelled[1]) ? "-" : ""}${spelled[2]}`);
+  const match = text.match(/^[+-]?\$?[\d,]+(?:\.\d{2})?/);
   return match ? parseImportAmount(match[0]) : NaN;
 }
 
